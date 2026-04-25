@@ -1,0 +1,21 @@
+# Rust / Cargo
+target/
+**/*.rs.bk
+Cargo.lock.bak
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*~
+
+# Logs / scratch
+*.log
+/tmp/
+
+# Claude Code session state
+.claude/

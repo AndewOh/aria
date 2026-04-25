@@ -1,0 +1,25 @@
+// 순수 함수 vs 효과 함수의 시그니처 차이
+
+// 효과 비어있음 = 순수. AI는 이걸 보고 안전하게 메모이즈/병렬화 가능.
+fn fib(n: Int) -> Int
+  requires n >= 0
+  ensures r => r >= 0
+{
+  if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+// 효과 명시된 함수 — io 없이는 컴파일 안 됨
+fn print_fibs(upto: Int) !{io}
+  requires upto >= 0
+{
+  for i in 0..upto {
+    io.println(fib(i).show())
+  }
+}
+
+// 효과 누설 시 컴파일 에러:
+//
+// fn bad(x: Int) -> Int {
+//   io.println("debug")   // ✗ ERROR: 'io' effect not declared
+//   x * 2
+// }

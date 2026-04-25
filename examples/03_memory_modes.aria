@@ -1,0 +1,44 @@
+// 한 프로젝트 안에 4가지 메모리 모드 공존
+
+// ── 모드 1: @gc (기본) — 일반 앱 ───────────────────────────────
+@gc
+fn count_words(text: String) -> Map[String, Int] !{alloc} {
+  let mut counts: Map[String, Int] = Map.new()
+  for w in text.split(" ") {
+    counts.update(w, 0, |c| c + 1)
+  }
+  counts
+}
+
+// ── 모드 2: @own — 시스템 코드 (Rust-like ownership) ─────────────
+@own
+fn parse_packet(buf: &[U8]) -> Result[Box[Packet], ParseErr] !{alloc} {
+  let header = Header.from_bytes(&buf[0..16])?
+  Ok(Box.new(Packet { header, payload: buf[16..].to_owned() }))
+}
+
+// ── 모드 3: @arena — 요청/프레임 스코프 일괄 해제 ────────────────
+@arena(req)
+fn render_response(req: &Request) -> Response !{alloc} {
+  let parts: Vec[String] = req.headers.map(|h| format("{}: {}", h.k, h.v))
+  let body: String = parts.join("\n")
+  Response { body }
+  // arena 'req'가 끝나면 parts, body 일괄 해제. 개별 free 없음.
+}
+
+// ── 모드 4: @embedded — bare-metal, alloc 금지 ─────────────────
+@embedded
+fn checksum(data: &[U8; 256]) -> U16 {
+  let mut acc: U16 = 0
+  for b in data { acc = acc.wrapping_add(b as U16) }
+  acc
+}
+
+// ── 모드 간 안전한 다리 ─────────────────────────────────────────
+@gc
+fn handle_packet_high_level(raw: String) -> Result[Map[String, String], Err] !{alloc} {
+  let bytes = raw.into_bytes()
+  // @own 함수 호출 — borrow로 진입, 결과는 Box<Packet>로 받음
+  let pkt = parse_packet(&bytes)?
+  Ok(pkt.header.to_map())  // Box -> Map(GC) 변환
+}

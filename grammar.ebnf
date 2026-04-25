@@ -1,0 +1,305 @@
+(*
+ * Aria 0.1 Grammar — EBNF
+ *
+ * 범위 (per Phase D, advisor 권고):
+ *   - 0.1 인터프리터가 *파싱*해야 하는 모든 예제 (01~08) 구문 포함
+ *   - 0.1 인터프리터가 *실행*하는 것은 더 좁은 부분집합
+ *     (effect annotation, memory mode 어노테이션, requires/ensures 는 parse-only)
+ *
+ * 표기:
+ *   *  — 0회 이상
+ *   +  — 1회 이상
+ *   ?  — 0 또는 1회
+ *   |  — 대안
+ *   () — 그룹
+ *   "" — 리터럴 토큰
+ *   <> — 어휘 토큰 (lexer 처리)
+ *)
+
+(* ─── 1. 프로그램 구조 ─────────────────────────────── *)
+
+program        = { module_item } ;
+
+module_item    = import_decl
+               | const_decl
+               | static_decl
+               | type_decl
+               | trait_decl
+               | impl_decl
+               | extern_block
+               | module_decl
+               | fn_decl ;
+
+(* ─── 2. import / module ─────────────────────────── *)
+
+import_decl    = "import" import_path [ "from" string_lit ]
+               | "import" import_path "." "{" import_list "}"
+               | "import" ident "from" string_lit ;
+
+import_path    = ident { "." ident } ;
+import_list    = ident { "," ident } ;
+
+module_decl    = { annotation } "module" import_path "{" { module_item } "}" ;
+
+(* ─── 3. extern (FFI) ────────────────────────────── *)
+
+extern_block   = "extern" string_lit "{" { extern_fn } "}" ;
+extern_fn      = "fn" ident "(" [ param_list ] ")" [ "->" type ] [ effect_set ] ;
+
+(* ─── 4. 함수 선언 ───────────────────────────────── *)
+
+fn_decl        = { fn_attribute } { annotation } [ "async" ] [ "pub" ]
+                 "fn" ident [ generic_params ] "(" [ param_list ] ")"
+                 [ "->" type ] [ effect_set ]
+                 { fn_clause }
+                 ( fn_body | "=" expr ) ;
+
+(*
+ * Annotation = @ident (예: @gc, @own, @embedded, @raw)
+ *            또는 @ident(args)  (예: @arena(req), @export("c","name"))
+ *
+ * Lexer는 모든 @ident 형식을 동일 토큰으로 인식.
+ * Parser는 메모리 모드 어노테이션과 일반 어노테이션을 의미적으로 구분 (semantic phase).
+ *)
+annotation     = "@" ident [ "(" [ annotation_args ] ")" ] ;
+annotation_args = expr { "," expr } ;
+
+fn_clause      = "requires" expr
+               | "ensures"  ensures_clause
+               | "invariant" expr ;
+
+ensures_clause = ident "=>" expr   (* result-binding form *)
+               | expr ;
+
+fn_body        = block ;
+
+fn_attribute   = "#[" attribute_content "]" ;
+attribute_content = ident [ "(" [ attribute_args ] ")" ] ;
+attribute_args = expr { "," expr } ;
+
+(*
+ * 메모리 모드는 더 이상 별도 grammar rule이 아님 — 일반 annotation으로 표현.
+ * Semantic phase에서 다음 어노테이션을 메모리 모드로 인식:
+ *   @gc, @own, @arena(name), @embedded, @raw
+ *)
+
+generic_params = "[" generic_param { "," generic_param } "]" ;
+generic_param  = ident [ ":" trait_bound ] ;
+trait_bound    = ident { "+" ident } ;
+
+param_list     = param { "," param } ;
+param          = ident ":" type
+               | "self"
+               | "&" "self"
+               | "&" "mut" "self" ;
+
+(* ─── 5. 효과 집합 ───────────────────────────────── *)
+
+effect_set     = "!" "{" [ effect_list ] "}" ;
+effect_list    = effect_name { "," effect_name } ;
+effect_name    = ident ;   (* io, mut, alloc, panic, async, time, random, unsafe, 또는 사용자 정의 *)
+
+(* ─── 6. 타입 ──────────────────────────────────── *)
+
+type           = ref_type ;
+
+ref_type       = "&" [ "mut" ] ref_type
+               | ptr_type ;
+
+ptr_type       = "*" ( "const" | "mut" ) ptr_type
+               | array_type ;
+
+array_type     = "[" type [ ";" expr ] "]"        (* [T] 또는 [T; N] *)
+               | tuple_type ;
+
+tuple_type     = "(" ")"                          (* unit *)
+               | "(" type { "," type } ")"
+               | record_type ;
+
+record_type    = "{" [ record_field_list ] "}"
+               | base_type ;
+
+record_field_list = record_field { "," record_field } ;
+record_field   = ident ":" type ;
+
+base_type      = type_path [ generic_args ] [ where_clause ] ;
+type_path      = ident { "." ident } ;
+generic_args   = "[" type { "," type } "]" ;
+where_clause   = "where" expr ;                   (* refinement: T where it >= 0 *)
+
+(* ─── 7. 타입 선언 (ADT) ──────────────────────────── *)
+
+type_decl      = "type" ident [ generic_params ] "=" type_def ;
+type_def       = sum_type | type ;
+sum_type       = [ "|" ] variant { "|" variant } ;
+variant        = ident [ "(" type { "," type } ")" ]
+               | ident "{" record_field_list "}" ;
+
+(* ─── 8. 트레이트 / impl ─────────────────────────── *)
+
+trait_decl     = "trait" ident [ generic_params ] "{" { trait_member } "}" ;
+trait_member   = "fn" ident "(" [ param_list ] ")" [ "->" type ] [ effect_set ]
+                 [ fn_body ]                       (* default method 가능 *)
+               | "type" ident ";" ;
+
+impl_decl      = "impl" [ generic_params ] type "{" { fn_decl } "}"
+               | "impl" [ generic_params ] type "for" type "{" { fn_decl } "}" ;
+
+(* ─── 9. const / static ──────────────────────────── *)
+
+const_decl     = "const" ident ":" type "=" expr ;
+static_decl    = "static" [ "mut" ] ident ":" type "=" expr ;
+
+(* ─── 10. 문(statement) 수준 ─────────────────────── *)
+
+block          = "{" { statement } [ expr ] "}" ;
+
+statement      = let_stmt
+               | expr_stmt
+               | return_stmt
+               | break_stmt
+               | continue_stmt
+               | assign_stmt ;
+
+let_stmt       = "let" [ "mut" ] pattern [ ":" type ] "=" expr ;
+expr_stmt      = expr ";" ;        (* expr 뒤 세미콜론으로 statement *)
+return_stmt    = "return" [ expr ] ;
+break_stmt     = "break" [ expr ] ;
+continue_stmt  = "continue" ;
+assign_stmt    = lvalue assign_op expr ;
+assign_op      = "=" | "+=" | "-=" | "*=" | "/=" | "%=" ;
+lvalue         = ident { lvalue_suffix } ;
+lvalue_suffix  = "." ident | "[" expr "]" ;
+
+(* ─── 11. 표현식 ─────────────────────────────────── *)
+
+expr           = assign_expr ;
+
+(* 우선순위: 낮은 것부터 *)
+assign_expr    = pipe_expr ;                              (* let/assign은 statement, 여긴 우측만 *)
+pipe_expr      = range_expr { "|>" range_expr } ;         (* future ext *)
+range_expr     = or_expr [ ( ".." | "..=" ) or_expr ]     (* 0..n , 0..=n *)
+               | ( ".." | "..=" ) or_expr ;               (* ..n  (open start) *)
+or_expr        = and_expr  { "||" and_expr } ;
+and_expr       = cmp_expr  { "&&" cmp_expr } ;
+cmp_expr       = concat_expr [ cmp_op concat_expr ] ;
+cmp_op         = "==" | "!=" | "<" | ">" | "<=" | ">=" ;
+concat_expr    = add_expr { "++" add_expr } ;             (* string/list concat *)
+add_expr       = mul_expr  { ( "+" | "-" ) mul_expr } ;
+mul_expr       = unary_expr { ( "*" | "/" | "%" ) unary_expr } ;
+unary_expr     = ( "!" | "-" | "&" [ "mut" ] | "*" ) unary_expr
+               | postfix_expr ;
+postfix_expr   = primary_expr { postfix_op } ;
+postfix_op     = "(" [ arg_list ] ")"                     (* call *)
+               | "." ident                                (* field/method *)
+               | "[" expr "]"                             (* index *)
+               | ".await"                                 (* async *)
+               | "?"                                      (* error propagation *)
+               | "as" type ;                              (* cast *)
+
+arg_list       = expr { "," expr } ;
+
+primary_expr   = literal
+               | path_expr
+               | unsafe_block
+               | block
+               | if_expr
+               | match_expr
+               | for_expr
+               | while_expr
+               | loop_expr
+               | scope_expr
+               | lambda_expr
+               | tuple_or_paren_expr
+               | record_expr
+               | array_lit ;
+
+path_expr      = ident { "." ident }                      (* x, std.io.println, Foo.Bar *)
+                 [ "::" generic_args ] ;                   (* turbofish-ish (옵션) *)
+
+unsafe_block   = "unsafe" block ;
+
+if_expr        = "if" expr block [ "else" ( if_expr | block ) ] ;
+
+match_expr     = "match" expr "{" { match_arm } "}" ;
+match_arm      = pattern [ "if" expr ] "=>" ( expr "," | block ) ;
+
+for_expr       = "for" pattern "in" expr block ;
+while_expr     = "while" expr block
+               | "while" "let" pattern "=" expr block ;
+loop_expr      = "loop" { fn_clause } block ;
+
+scope_expr     = "scope" "{" ident "=>" block "}" ;
+
+lambda_expr    = "fn" "(" [ param_list ] ")" [ "->" type ] "=" expr
+               | "|" [ lambda_params ] "|" expr ;
+lambda_params  = ident { "," ident } ;
+
+tuple_or_paren_expr = "(" ")"
+                    | "(" expr ")"
+                    | "(" expr "," [ expr { "," expr } ] ")" ;
+
+record_expr    = ( ident { "." ident } ) "{" [ record_field_init { "," record_field_init } ] "}" ;
+record_field_init = ident [ ":" expr ]                    (* shorthand 허용 *)
+                  | ".." expr ;                           (* spread (옵션) *)
+
+array_lit      = "[" [ expr { "," expr } ] "]" ;
+
+(* ─── 12. 패턴 ─────────────────────────────────── *)
+
+pattern        = or_pattern ;
+or_pattern     = unit_pattern { "|" unit_pattern } ;
+unit_pattern   = "_"
+               | literal
+               | "&" [ "mut" ] unit_pattern
+               | "(" [ pattern { "," pattern } ] ")"
+               | "[" [ pattern { "," pattern } ] "]"
+               | path_expr [ pattern_suffix ] ;
+pattern_suffix = "(" [ pattern { "," pattern } ] ")"
+               | "{" [ field_pattern { "," field_pattern } [ "," ".." ] ] "}" ;
+field_pattern  = ident [ ":" pattern ] ;                  (* shorthand *)
+
+(* ─── 13. 리터럴 / 어휘 ─────────────────────────── *)
+
+literal        = int_lit
+               | float_lit
+               | string_lit
+               | bool_lit
+               | char_lit
+               | "()" ;
+
+(* lexer 영역 - 토큰 정의 *)
+int_lit        = <decimal | hex | oct | bin> ;
+float_lit      = <digits "." digits [exp]> ;
+string_lit     = <"..." with escapes> ;
+char_lit       = <'...'> ;
+bool_lit       = "true" | "false" ;
+ident          = <[A-Za-z_][A-Za-z_0-9]*> ;
+
+(* ─── 14. 예약어 ─────────────────────────────────── *)
+(*
+ * 키워드 (lexer가 ident와 분리):
+ *   fn let mut const static type trait impl
+ *   if else match for in while loop scope
+ *   return break continue
+ *   true false self
+ *   import from module pub
+ *   extern unsafe async await
+ *   requires ensures invariant
+ *   as where
+ *
+ * Soft 키워드 (문맥에 따라 ident 가능):
+ *   it (refinement type 안에서만)
+ *
+ * 특수 토큰:
+ *   @gc @own @arena @embedded @raw
+ *   ! { } [ ] ( ) , ; : :: . .. ..= ? =>
+ *   = == != < > <= >= + - * / % && || !
+ *   & * |> ++
+ *   #[ ]
+ *
+ * 주석:
+ *   //  한 줄 주석
+ *   /* */ 블록 주석 (중첩 가능)
+ *   ///  doc 주석
+ *)

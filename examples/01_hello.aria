@@ -1,0 +1,6 @@
+// hello world — default @gc mode, effect 명시
+import std.io
+
+fn main() !{io} {
+  io.println("Hello, Aria")
+}

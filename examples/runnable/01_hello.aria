@@ -1,0 +1,4 @@
+// 0.1 인터프리터로 실행 가능한 hello world.
+fn main() {
+  io.println("Hello, Aria")
+}

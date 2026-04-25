@@ -1,0 +1,46 @@
+// 웹 백엔드 — Rust 보다 가볍고, Python 보다 안전하게
+
+import std.{io, json, http}
+import db from "aria-pkg/db@1"
+
+type CreateUserReq = { email: String, name: String }
+type UserResp      = { id: UserId, email: String, name: String }
+
+type AppErr =
+  | InvalidEmail
+  | DbErr(db.Err)
+  | DuplicateEmail
+
+@gc
+async fn create_user(db: &db.Pool, req: CreateUserReq)
+  -> Result[UserResp, AppErr] !{io, async, alloc}
+  requires req.email.is_valid_email()
+{
+  let exists = db.query_one[Bool](
+    "SELECT EXISTS(SELECT 1 FROM users WHERE email = $1)", req.email
+  ).await.map_err(AppErr.DbErr)?
+
+  if exists { return Err(AppErr.DuplicateEmail) }
+
+  let id = db.query_one[UserId](
+    "INSERT INTO users (email, name) VALUES ($1, $2) RETURNING id",
+    req.email, req.name
+  ).await.map_err(AppErr.DbErr)?
+
+  Ok(UserResp { id, email: req.email, name: req.name })
+}
+
+// 라우터 — 효과 추적이 자동 전파
+async fn main() !{io, async, alloc} {
+  let db = db.connect("postgres://...").await?
+  http.serve("0.0.0.0:8080", |req| async {
+    match (req.method, req.path) {
+      (POST, "/users") => {
+        let body: CreateUserReq = json.parse(req.body)?
+        let resp = create_user(&db, body).await?
+        http.json(201, resp)
+      }
+      _ => http.not_found()
+    }
+  }).await
+}

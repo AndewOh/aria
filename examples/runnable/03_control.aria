@@ -1,0 +1,21 @@
+// 0.1 제어흐름: while, for, mut, break.
+fn main() {
+  // 1..=10 합 계산
+  let mut sum = 0
+  for i in 1..11 {
+    sum = sum + i
+  }
+  io.println("sum 1..=10:");
+  io.println(sum);
+
+  // while + break
+  let mut n = 100
+  let mut steps = 0
+  while n > 1 {
+    if n % 2 == 0 { n = n / 2 } else { n = 3 * n + 1 }
+    steps = steps + 1
+    if steps > 1000 { break }
+  }
+  io.println("collatz steps from 100:");
+  io.println(steps)
+}

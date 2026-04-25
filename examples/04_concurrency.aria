@@ -1,0 +1,37 @@
+// 구조적 동시성 + 효과 추적 + 데이터 레이스 정적 금지
+
+import std.{io, http}
+
+// 모든 fetch가 끝날 때까지 scope가 안 닫힘 — 누락된 await가 컴파일 에러
+async fn fetch_all(urls: [Url]) -> [Result[Body, IoErr]] !{io, async, alloc} {
+  scope { s =>
+    urls.map(|u| s.spawn(http.get(u)))
+        .collect()
+  }
+}
+
+// 채널 — Send/Sync는 자동 도출
+async fn pipeline() !{io, async, alloc} {
+  let (tx, rx) = Chan.new[Int](capacity = 16)
+
+  scope { s =>
+    s.spawn(async {
+      for i in 0..100 { tx.send(i).await }
+      tx.close()
+    });
+
+    s.spawn(async {
+      while let Some(v) = rx.recv().await {
+        io.println(v.show())
+      }
+    })
+  }
+}
+
+// ✗ 데이터 레이스는 컴파일 에러:
+//
+// let mut shared = Vec.new()
+// scope { s =>
+//   s.spawn(|| shared.push(1))  // ERROR: &mut shared 가 두 task로 보내짐
+//   s.spawn(|| shared.push(2))
+// }

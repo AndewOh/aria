@@ -1,0 +1,29 @@
+// C ABI 1급 — 무손실 FFI
+
+// 1) C 함수 import — 효과는 명시적으로 선언해야 통과
+extern "C" {
+  fn malloc(size: USize) -> *mut U8 !{unsafe, alloc}
+  fn free(ptr: *mut U8) !{unsafe}
+  fn memcpy(dst: *mut U8, src: *const U8, n: USize) -> *mut U8 !{unsafe}
+}
+
+// 2) Aria 함수를 C에 export
+@export("c", "aria_compute_hash")
+@own
+fn compute_hash(data: *const U8, len: USize) -> U64 !{unsafe} {
+  unsafe {
+    let slice: &[U8] = slice_from_raw(data, len)
+    fnv1a_64(slice)
+  }
+}
+
+// 3) 안전한 wrapper — 외부에 노출되는 인터페이스는 항상 unsafe 캡슐화
+@gc
+fn copy_buffer(src: &[U8]) -> Vec[U8] !{alloc} {
+  let mut dst = Vec.with_capacity(src.len())
+  unsafe {
+    memcpy(dst.as_mut_ptr(), src.as_ptr(), src.len());
+    dst.set_len(src.len())
+  }
+  dst
+}

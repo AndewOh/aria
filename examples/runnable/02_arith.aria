@@ -1,0 +1,13 @@
+// 0.1 산술 + 함수 + 출력.
+fn add(a: Int, b: Int) -> Int = a + b
+
+fn factorial(n: Int) -> Int {
+  if n <= 1 { 1 } else { n * factorial(n - 1) }
+}
+
+fn main() {
+  io.println("add(3, 4) =");
+  io.println(add(3, 4));
+  io.println("5! =");
+  io.println(factorial(5))
+}

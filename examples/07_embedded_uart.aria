@@ -1,0 +1,46 @@
+// 임베디드 — STM32 UART 인터럽트 핸들러
+// C 무게로 작성, 메모리 안전 + 효과 추적
+
+@embedded
+module driver.uart {
+
+  const UART_DATA: *mut U8 = 0x4001_3804 as *mut U8
+  const UART_SR:   *mut U32 = 0x4001_3800 as *mut U32
+
+  // 정적 크기 링버퍼 — alloc 금지 영역에서 OK
+  static mut RX_BUFFER: RingBuffer[U8, 128] = RingBuffer.new()
+
+  pub fn init(baud: U32) !{unsafe} {
+    unsafe {
+      // 레지스터 설정 — raw pointer 직접 접근
+      write_volatile(0x4001_3808 as *mut U32, calc_brr(baud));
+      write_volatile(0x4001_380C as *mut U32, 0x202C);  // CR1
+    }
+  }
+
+  // 인터럽트 핸들러 — link section 자동 배치
+  #[interrupt(USART1)]
+  pub fn isr_uart1() !{unsafe} {
+    unsafe {
+      let sr = read_volatile(UART_SR)
+      if sr & RXNE != 0 {
+        let byte = read_volatile(UART_DATA)
+        RX_BUFFER.push(byte).ignore()  // 가득 차면 drop
+      }
+    }
+  }
+
+  pub fn read_byte() -> Option[U8] !{unsafe} {
+    unsafe { RX_BUFFER.pop() }
+  }
+}
+
+// 같은 프로젝트의 더 높은 추상 — 여전히 @embedded 안에서
+@embedded
+fn echo_loop() !{unsafe} {
+  loop {
+    if let Some(b) = driver.uart.read_byte() {
+      send_byte(b)
+    }
+  }
+}
